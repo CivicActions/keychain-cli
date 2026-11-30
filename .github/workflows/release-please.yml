@@ -27,7 +27,7 @@ jobs:
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - name: Generate release App token
-        uses: actions/create-github-app-token@v3.3.0
+        uses: actions/create-github-app-token@v3.4.0
         id: app-token
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -83,7 +83,7 @@ jobs:
           ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
 
       # setup-uv dropped its moving major tags in v8, so this pins an exact version.
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.11"
           enable-cache: true
