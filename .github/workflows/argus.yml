@@ -8,21 +8,23 @@ on:
 
 permissions:
   contents: read
-  security-events: write
-  pull-requests: write
 
 jobs:
   sast:
     name: Argus SAST Scanners
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -30,12 +32,14 @@ jobs:
         run: |
           pip install "argus-security==1.14.2" "bandit[toml,sarif]"
 
+      # The pinned Argus composite invokes its PR-comment action through a mutable tag.
       - name: Run Gitleaks secret detection
         uses: huntridge-labs/argus/.github/actions/scanner-gitleaks@9d4652ce8cd6f3041e77e4702cc9e084a3b6682c # 1.15.0
         continue-on-error: true
         with:
           enable_code_security: true
           fail_on_severity: high
+          post_pr_comment: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -45,6 +49,7 @@ jobs:
         with:
           enable_code_security: true
           fail_on_severity: high
+          post_pr_comment: false
 
       - name: Run OpenGrep SAST scanner
         uses: huntridge-labs/argus/.github/actions/scanner-opengrep@9d4652ce8cd6f3041e77e4702cc9e084a3b6682c # 1.15.0
@@ -52,6 +57,7 @@ jobs:
         with:
           enable_code_security: true
           fail_on_severity: high
+          post_pr_comment: false
 
       - name: Run Argus CLI Scan (Unified Report)
         run: |

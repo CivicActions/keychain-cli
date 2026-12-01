@@ -46,6 +46,13 @@ uv run pytest -m "not integration"
 uv run pytest -m integration    # macOS only; uses a temporary keychain, never your login keychain
 ```
 
+### Updating GitHub Actions
+
+Workflow actions are pinned to full commit SHAs, with a version comment for readability.
+Dependabot checks for GitHub Actions updates weekly and applies a seven-day cooldown. Review each
+update PR's upstream release and code changes, confirm the SHA matches the version comment, and
+merge only after the workflow checks pass. Do not replace a SHA pin with a version tag.
+
 ## Commit messages
 
 Every commit must follow [Conventional Commits](https://www.conventionalcommits.org/):
