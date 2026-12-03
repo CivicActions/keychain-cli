@@ -279,9 +279,10 @@ that tag and runs the same path, skipping Release Please entirely. Two uses:
 - **Retrying.** If publishing fails after the tag and draft GitHub Release exist, Release Please
   will not re-run for a version it considers released. Dispatch against the tag instead. Complete
   draft assets are reused and their attestations checked; PyPI files already uploaded are skipped
-  only after their hashes match. If a draft has a partial set of assets, the workflow fails
-  rather than replacing them. Recover the original set or, if nothing has been published to PyPI,
-  remove the partial draft assets before retrying.
+  only after their hashes match. After upload, the workflow retries briefly if PyPI metadata has
+  not propagated yet; a hash mismatch still fails immediately. If a draft has a partial set of
+  assets, the workflow fails rather than replacing them. Recover the original set or, if nothing
+  has been published to PyPI, remove the partial draft assets before retrying.
 
 After the publishing workflow is merged to `main`, open **Actions > Release > Run workflow**,
 select branch `main`, and enter the existing tag (for example, `v0.1.1`). The corresponding GitHub

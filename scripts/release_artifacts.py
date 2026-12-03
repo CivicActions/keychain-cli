@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -206,23 +207,39 @@ def check(source: Path, output: Path) -> None:
 def pypi_check(source: Path, output: Path, require_all: bool) -> None:
     project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     url = f"https://pypi.org/pypi/{project['name']}/{project['version']}/json"
-    try:
-        with urllib.request.urlopen(url, timeout=30) as response:
-            release: dict[str, Any] = json.load(response)
-    except urllib.error.HTTPError as error:
-        if error.code == 404 and not require_all:
-            print("No files for this version on PyPI yet")
+    paths = (one_file(output / "dist", "*.whl"), one_file(output / "dist", "*.tar.gz"))
+    attempts = 13 if require_all else 1
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                release: dict[str, Any] = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            if not require_all:
+                print("No files for this version on PyPI yet")
+                return
+            if attempt == attempts - 1:
+                raise
+            print("PyPI release metadata is not available yet; retrying", file=sys.stderr)
+            time.sleep(5)
+            continue
+
+        published = {entry["filename"]: entry["digests"]["sha256"] for entry in release["urls"]}
+        missing = []
+        for path in paths:
+            if path.name not in published:
+                missing.append(path.name)
+            elif published[path.name] != digest(path):
+                fail(f"{path.name} on PyPI differs from the release artifact")
+            else:
+                print(f"PyPI hash matches {path.name}")
+        if not missing or not require_all:
             return
-        raise
-    published = {entry["filename"]: entry["digests"]["sha256"] for entry in release["urls"]}
-    for path in (one_file(output / "dist", "*.whl"), one_file(output / "dist", "*.tar.gz")):
-        if path.name not in published:
-            if require_all:
-                fail(f"{path.name} is missing from PyPI")
-        elif published[path.name] != digest(path):
-            fail(f"{path.name} on PyPI differs from the release artifact")
-        else:
-            print(f"PyPI hash matches {path.name}")
+        if attempt == attempts - 1:
+            fail(f"{', '.join(missing)} missing from PyPI")
+        print(f"PyPI files not available yet: {', '.join(missing)}; retrying", file=sys.stderr)
+        time.sleep(5)
 
 
 def ensure_draft(tag: str) -> None:
