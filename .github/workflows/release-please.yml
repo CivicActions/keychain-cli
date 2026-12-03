@@ -76,25 +76,151 @@ jobs:
       url: https://pypi.org/p/keychain-cli
     permissions:
       id-token: write # PyPI Trusted Publishing (OIDC)
-      contents: read
+      contents: write # Draft release assets
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      WORKFLOW_REF: ${{ github.ref }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out release tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Check out release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.TAG }}
+          path: source
+          persist-credentials: false
 
       # setup-uv dropped its moving major tags in v8, so this pins an exact version.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.10"
           python-version: "3.11"
-          enable-cache: true
+          require-checksums: true
 
-      - name: Build distribution
-        run: uv build
+      - name: Prepare draft and restore existing assets
+        id: artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$WORKFLOW_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release workflow must run from main"
+            exit 1
+          fi
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("source/pyproject.toml", "rb"))["project"]["version"])')"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Release tag does not match the project version"
+            exit 1
+          fi
+          python3 tooling/scripts/release_artifacts.py draft --tag "$TAG"
+          count="$(gh release view "$TAG" --json assets --jq '[.assets[].name | select(test("(^sbom\\.cdx\\.json$|^build-inputs\\.json$|^release-verification\\.md$|\\.whl$|\\.tar\\.gz$)"))] | length')"
+          if [[ "$count" == 0 ]]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p release-artifacts/dist
+            gh release download "$TAG" --dir release-artifacts \
+              --pattern '*.whl' --pattern '*.tar.gz' \
+              --pattern 'sbom.cdx.json' --pattern 'build-inputs.json' \
+              --pattern 'release-verification.md'
+            for file in release-artifacts/*.whl release-artifacts/*.tar.gz; do
+              if [[ -f "$file" ]]; then mv "$file" release-artifacts/dist/; fi
+            done
+            test -f release-artifacts/release-verification.md
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build release artifacts
+        if: steps.artifacts.outputs.upload == 'true'
+        run: python3 tooling/scripts/release_artifacts.py build --source source --output release-artifacts
+
+      - name: Check restored release artifacts
+        if: steps.artifacts.outputs.upload == 'false'
+        run: python3 tooling/scripts/release_artifacts.py check --source source --output release-artifacts
+
+      - name: Check release source commit
+        run: |
+          sha="$(git -C source rev-parse HEAD)"
+          jq -e --arg sha "$sha" '.source.commit == $sha and .source.dirty == false' \
+            release-artifacts/build-inputs.json
+
+      - name: Check already published PyPI files
+        run: python3 tooling/scripts/release_artifacts.py pypi-before --source source --output release-artifacts
 
       - name: Check distribution metadata
-        run: uvx twine check --strict dist/*
+        run: uvx twine==7.0.0 check --strict release-artifacts/dist/*
+
+      - name: Attest SBOM
+        if: steps.artifacts.outputs.upload == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release-artifacts/dist/*
+          sbom-path: release-artifacts/sbom.cdx.json
+
+      - name: Attest build inputs
+        if: steps.artifacts.outputs.upload == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release-artifacts/dist/*
+          predicate-type: https://github.com/CivicActions/keychain-cli/attestations/build-inputs/v1
+          predicate-path: release-artifacts/build-inputs.json
+
+      - name: Attest build provenance
+        if: steps.artifacts.outputs.upload == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release-artifacts/dist/*
+
+      - name: Verify release attestations
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in release-artifacts/dist/*; do
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release-please.yml" \
+              --source-ref refs/heads/main
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release-please.yml" \
+              --source-ref refs/heads/main \
+              --predicate-type https://cyclonedx.org/bom --format json > "$RUNNER_TEMP/sbom-attestation.json"
+            jq -e --slurpfile expected release-artifacts/sbom.cdx.json \
+              'any(.[]; .verificationResult.statement.predicate == $expected[0])' "$RUNNER_TEMP/sbom-attestation.json"
+            gh attestation verify "$file" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release-please.yml" \
+              --source-ref refs/heads/main \
+              --predicate-type https://github.com/CivicActions/keychain-cli/attestations/build-inputs/v1 \
+              --format json > "$RUNNER_TEMP/input-attestation.json"
+            jq -e --slurpfile expected release-artifacts/build-inputs.json \
+              'any(.[]; .verificationResult.statement.predicate == $expected[0])' "$RUNNER_TEMP/input-attestation.json"
+          done
+
+      - name: Attach artifacts to draft
+        if: steps.artifacts.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" release-artifacts/dist/* \
+            release-artifacts/sbom.cdx.json release-artifacts/build-inputs.json \
+            tooling/docs/release-verification.md
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
+          packages-dir: release-artifacts/dist/
           skip-existing: true
+
+      - name: Verify published files
+        run: python3 tooling/scripts/release_artifacts.py pypi-after --source source --output release-artifacts
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --draft=false
