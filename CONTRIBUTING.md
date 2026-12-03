@@ -46,6 +46,19 @@ uv run pytest -m "not integration"
 uv run pytest -m integration    # macOS only; uses a temporary keychain, never your login keychain
 ```
 
+For an optional local release-artifact check before committing or opening a pull request:
+
+```sh
+uv run pre-commit run --hook-stage manual release-artifacts
+```
+
+The hook requires an empty `build/release-check` directory (remove or move a previous result
+first). It builds the wheel and sdist and leaves a CycloneDX SBOM and observed build-input record
+there for local use, including Dependency-Track import. It verifies the current zero-runtime-
+dependency claim and checks archive contents against the source; if runtime dependencies are
+added, update the checks and SBOM comparison before releasing. These local outputs are not
+identity-backed release attestations. No upload or signing occurs.
+
 ### Updating GitHub Actions
 
 Workflow actions are pinned to full commit SHAs, with a version comment for readability.
@@ -188,8 +201,10 @@ Branch names follow `<type>/<short-description>`, e.g. `feat/json-output`, `fix/
 2. Release Please reads every commit since the last release and opens (or updates) a release pull
    request titled `chore(main): release X.Y.Z`. That pull request contains the version bumps and the
    generated changelog section — review it, don't edit it.
-3. Merging the release pull request tags `vX.Y.Z`, publishes a GitHub Release, builds the sdist and
-  wheel, and publishes them to PyPI.
+3. Merging the release pull request creates the tag and a draft GitHub Release. The workflow
+   builds and checks the sdist and wheel, attests them, attaches the artifacts and verification
+   instructions to the draft, publishes to PyPI, verifies the PyPI hashes, and publishes the
+   immutable GitHub Release. See [release verification](docs/release-verification.md).
 
 PyPI uses Trusted Publishing with GitHub Actions OIDC; no PyPI API token is needed. The publisher
 must match owner `CivicActions`, repository `keychain-cli`, workflow `release-please.yml`, and
@@ -261,13 +276,17 @@ that tag and runs the same path, skipping Release Please entirely. Two uses:
 - **Bootstrapping.** The `v0.1.0` tag was created by hand, not by Release Please, so nothing
   automatically built or published it. Dispatching the updated workflow from `main`
   against an existing tag builds it and publishes it to PyPI.
-- **Retrying.** If publishing fails after the tag and GitHub Release already exist, Release Please
-  will not re-run for a version it considers released. Dispatch against the tag instead. Files
-  already uploaded to PyPI are skipped; PyPI does not allow replacing a published distribution.
+- **Retrying.** If publishing fails after the tag and draft GitHub Release exist, Release Please
+  will not re-run for a version it considers released. Dispatch against the tag instead. Complete
+  draft assets are reused and their attestations checked; PyPI files already uploaded are skipped
+  only after their hashes match. If a draft has a partial set of assets, the workflow fails
+  rather than replacing them. Recover the original set or, if nothing has been published to PyPI,
+  remove the partial draft assets before retrying.
 
 After the publishing workflow is merged to `main`, open **Actions > Release > Run workflow**,
 select branch `main`, and enter the existing tag (for example, `v0.1.1`). The corresponding GitHub
-Release does not need to exist. Approve the `pypi` deployment if required by the environment's
-protection rules.
+Release does not need to exist: the workflow creates a draft if necessary. A previously published
+immutable release cannot be retrofitted with assets; use a new release. Approve the `pypi`
+deployment if required by the environment's protection rules.
 
 It cannot be used to build something that is not already tagged, and it never invents a version.

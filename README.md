@@ -40,6 +40,9 @@ To uninstall:
 uv tool uninstall keychain-cli
 ```
 
+For release SBOMs and instructions for verifying downloaded distributions, see
+[release verification](docs/release-verification.md).
+
 ## Create namespace with secrets
 
 Either:

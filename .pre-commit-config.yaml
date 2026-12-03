@@ -27,6 +27,14 @@ repos:
 
   - repo: local
     hooks:
+      - id: release-artifacts
+        name: Build and verify release artifacts
+        entry: env -u UV_ENV_FILE uv run --no-project python scripts/release_artifacts.py build
+        language: system
+        stages: [manual]
+        pass_filenames: false
+        always_run: true
+
       # Code Formatter: Ruff format (fast, Black-compatible)
       - id: ruff-format
         name: Ruff Formatter
