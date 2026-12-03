@@ -129,6 +129,8 @@ def test_pypi_hashes_must_match(
     monkeypatch.setattr("urllib.request.urlopen", response)
     with pytest.raises(ValueError, match="differs from the release artifact"):
         pypi_check(source, output, require_all=False)
+    with pytest.raises(ValueError, match="differs from the release artifact"):
+        pypi_check(source, output, require_all=True)
     body["urls"][1]["digests"]["sha256"] = digest(sdist)
     pypi_check(source, output, require_all=True)
 
@@ -140,6 +142,7 @@ def test_pypi_missing_release_only_allowed_before_upload(
         raise urllib.error.HTTPError("https://pypi.org", 404, "not found", Message(), None)
 
     monkeypatch.setattr("urllib.request.urlopen", not_found)
+    monkeypatch.setattr("scripts.release_artifacts.time.sleep", lambda _seconds: None)
     pypi_check(*release, require_all=False)
     with pytest.raises(urllib.error.HTTPError):
         pypi_check(*release, require_all=True)
@@ -168,6 +171,30 @@ def test_pypi_partial_upload_must_complete(
         return io.BytesIO(json.dumps(body).encode())
 
     monkeypatch.setattr("urllib.request.urlopen", response)
+    monkeypatch.setattr("scripts.release_artifacts.time.sleep", lambda _seconds: None)
     pypi_check(source, output, require_all=False)
     with pytest.raises(ValueError, match="missing from PyPI"):
         pypi_check(source, output, require_all=True)
+
+
+def test_pypi_retry_waits_for_release_metadata(
+    release: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, output = release
+    paths = [output / "dist" / "package.whl", output / "dist" / "package.tar.gz"]
+    body = {
+        "urls": [{"filename": path.name, "digests": {"sha256": digest(path)}} for path in paths]
+    }
+    calls = 0
+
+    def response(*_args: Any, **_kwargs: Any) -> io.BytesIO:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise urllib.error.HTTPError("https://pypi.org", 404, "not found", Message(), None)
+        return io.BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", response)
+    monkeypatch.setattr("scripts.release_artifacts.time.sleep", lambda _seconds: None)
+    pypi_check(source, output, require_all=True)
+    assert calls == 2
