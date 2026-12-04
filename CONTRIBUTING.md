@@ -57,7 +57,13 @@ first). It builds the wheel and sdist and leaves a CycloneDX SBOM and observed b
 there for local use, including Dependency-Track import. It verifies the current zero-runtime-
 dependency claim and checks archive contents against the source; if runtime dependencies are
 added, update the checks and SBOM comparison before releasing. These local outputs are not
-identity-backed release attestations. No upload or signing occurs.
+identity-backed release attestations, and their workflow field is null. No upload or signing occurs.
+
+The release build records directly declared actions from its workflow revision in the signed
+build-input record. Separately, each Argus run uploads an `argus-inventory` artifact containing its
+declared actions and Python packages installed before scanning. Neither inventory captures nested
+actions or all subsequently downloaded tools; workflow-run artifacts follow GitHub's retention
+policy.
 
 ### Updating GitHub Actions
 

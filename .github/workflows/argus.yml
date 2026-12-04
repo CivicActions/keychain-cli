@@ -32,6 +32,21 @@ jobs:
         run: |
           pip install "argus-security==1.14.2" "bandit[toml,sarif]"
 
+      - name: Capture scan environment
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: >-
+          python scripts/release_artifacts.py ci-inventory
+          --workflow-repository . --workflow-commit "$WORKFLOW_SHA"
+          --output "$RUNNER_TEMP/argus-inventory.json"
+
+      - name: Upload scan environment
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: argus-inventory
+          path: ${{ runner.temp }}/argus-inventory.json
+          if-no-files-found: error
+
       # The pinned Argus composite invokes its PR-comment action through a mutable tag.
       - name: Run Gitleaks secret detection
         uses: huntridge-labs/argus/.github/actions/scanner-gitleaks@9d4652ce8cd6f3041e77e4702cc9e084a3b6682c # 1.15.0

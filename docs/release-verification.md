@@ -43,3 +43,14 @@ uses the JSON object in that file as its predicate. Its `source.commit` identifi
 release source; on a manual retry the GitHub workflow's provenance source can instead identify the
 `main` commit running the workflow. The Python version is the interpreter selected for the build;
 the bundled `uv_build` backend may not execute it.
+
+The `workflow` field identifies the release workflow revision and its directly declared action
+references. These are declarations across the workflow, not evidence that every step ran; they
+exclude nested actions and downloaded dependencies. Local builds set `workflow` to `null`.
+Retries that reuse existing release assets also reuse their original build-input record.
+
+Argus runs separately from the release build. Its `argus-inventory` workflow-run artifact records
+the scan workflow's declared actions and Python packages installed before scanning. It does not
+include tools or dependencies installed later by scanner actions, and it is not a release
+attestation. GitHub retains workflow-run artifacts according to the repository's artifact retention
+policy.
