@@ -140,7 +140,11 @@ jobs:
 
       - name: Build release artifacts
         if: steps.artifacts.outputs.upload == 'true'
-        run: python3 tooling/scripts/release_artifacts.py build --source source --output release-artifacts
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: >-
+          python3 tooling/scripts/release_artifacts.py build --source source --output release-artifacts
+          --workflow-repository tooling --workflow-commit "$WORKFLOW_SHA"
 
       - name: Check restored release artifacts
         if: steps.artifacts.outputs.upload == 'false'

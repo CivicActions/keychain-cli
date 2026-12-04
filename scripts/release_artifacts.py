@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,7 +45,23 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build(source: Path, output: Path) -> None:
+def workflow_inventory(repository: Path, commit: str, path: str) -> dict[str, Any]:
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        fail("Workflow commit must be a full lowercase Git SHA")
+    if path not in {".github/workflows/release-please.yml", ".github/workflows/argus.yml"}:
+        fail("Unexpected workflow path")
+    workflow = run(["git", "show", f"{commit}:{path}"], repository)
+    references = re.findall(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", workflow, re.MULTILINE)
+    if not references:
+        fail("No action references found in workflow")
+    return {
+        "commit": commit,
+        "path": path,
+        "declared_actions": list(dict.fromkeys(reference.strip("'\"") for reference in references)),
+    }
+
+
+def build(source: Path, output: Path, workflow: dict[str, Any] | None = None) -> None:
     if output.exists() and any(output.iterdir()):
         fail(f"{output} is not empty; choose an empty output directory")
     distribution = output / "dist"
@@ -83,9 +101,25 @@ def build(source: Path, output: Path) -> None:
         "uv": {"version": uv_version, "sha256": digest(Path(uv).resolve())},
         "backend": {"name": "uv_build", "source": "bundled in uv"},
         "python": {"version": python_version, "role": "selected interpreter"},
+        "workflow": workflow,
     }
     (output / "build-inputs.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     check(source, output)
+
+
+def ci_inventory(repository: Path, commit: str, output: Path) -> None:
+    packages = [
+        {"name": distribution.metadata["Name"], "version": distribution.version}
+        for distribution in importlib.metadata.distributions()
+    ]
+    record = {
+        "description": "Declared workflow actions and Python packages installed before scanning",
+        "workflow": workflow_inventory(repository, commit, ".github/workflows/argus.yml"),
+        "source_commit": run(["git", "rev-parse", "HEAD"], repository).strip(),
+        "python": run([sys.executable, "--version"], repository).strip(),
+        "installed_python_packages": sorted(packages, key=lambda package: package["name"].lower()),
+    }
+    output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
 def archive_files(path: Path) -> dict[str, bytes]:
@@ -277,19 +311,36 @@ def ensure_draft(tag: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["build", "check", "pypi-before", "pypi-after", "draft"])
+    parser.add_argument(
+        "command", choices=["build", "check", "pypi-before", "pypi-after", "draft", "ci-inventory"]
+    )
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path, default=Path("build/release-check"))
     parser.add_argument("--tag")
+    parser.add_argument("--workflow-repository", type=Path)
+    parser.add_argument("--workflow-commit")
     args = parser.parse_args()
     if args.command == "build":
-        build(args.source, args.output)
+        if bool(args.workflow_repository) != bool(args.workflow_commit):
+            parser.error("--workflow-repository and --workflow-commit must be supplied together")
+        workflow = None
+        if args.workflow_repository:
+            workflow = workflow_inventory(
+                args.workflow_repository,
+                args.workflow_commit,
+                ".github/workflows/release-please.yml",
+            )
+        build(args.source, args.output, workflow)
     elif args.command == "check":
         check(args.source, args.output)
     elif args.command == "draft":
         if not args.tag:
             parser.error("--tag is required for draft")
         ensure_draft(args.tag)
+    elif args.command == "ci-inventory":
+        if not args.workflow_repository or not args.workflow_commit:
+            parser.error("ci-inventory requires --workflow-repository and --workflow-commit")
+        ci_inventory(args.workflow_repository, args.workflow_commit, args.output)
     else:
         pypi_check(args.source, args.output, args.command == "pypi-after")
 

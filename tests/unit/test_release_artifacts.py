@@ -13,7 +13,98 @@ from typing import Any
 
 import pytest
 
-from scripts.release_artifacts import check, digest, ensure_draft, pypi_check
+from scripts.release_artifacts import (
+    build,
+    check,
+    ci_inventory,
+    digest,
+    ensure_draft,
+    pypi_check,
+    workflow_inventory,
+)
+
+
+@pytest.mark.parametrize("workflow", [None, {"commit": "a" * 40, "declared_actions": ["a@b"]}])
+def test_build_records_workflow_or_local_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workflow: dict[str, Any] | None
+) -> None:
+    uv = tmp_path / "uv"
+    uv.write_bytes(b"uv")
+    output = tmp_path / "output"
+    monkeypatch.setattr("scripts.release_artifacts.shutil.which", lambda _name: str(uv))
+    monkeypatch.setattr("scripts.release_artifacts.check", lambda *_args: None)
+
+    def run(command: list[str], _cwd: Path) -> str:
+        if command[1:3] == ["build", "--verbose"]:
+            return "Using bundled `uv_build` backend"
+        if command[1:3] == ["python", "find"]:
+            return "/usr/bin/python3"
+        if command[1:3] == ["rev-parse", "HEAD"]:
+            return "a" * 40
+        return ""
+
+    monkeypatch.setattr("scripts.release_artifacts.run", run)
+    build(tmp_path, output, workflow)
+    record = json.loads((output / "build-inputs.json").read_text(encoding="utf-8"))
+    assert record["workflow"] == workflow
+
+
+def test_workflow_inventory_uses_revision_and_deduplicates_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = "a" * 40
+    path = ".github/workflows/release-please.yml"
+
+    def show(command: list[str], cwd: Path) -> str:
+        assert command == ["git", "show", f"{commit}:{path}"]
+        assert cwd == tmp_path
+        return (
+            "  - uses: actions/checkout@abc # comment\n"
+            "  - uses: actions/checkout@abc\n"
+            '  - uses: "astral-sh/setup-uv@def"\n'
+        )
+
+    monkeypatch.setattr("scripts.release_artifacts.run", show)
+    assert workflow_inventory(tmp_path, commit, path) == {
+        "commit": commit,
+        "path": path,
+        "declared_actions": ["actions/checkout@abc", "astral-sh/setup-uv@def"],
+    }
+
+
+def test_workflow_inventory_rejects_invalid_revision_or_missing_actions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = ".github/workflows/argus.yml"
+    with pytest.raises(ValueError, match="full lowercase Git SHA"):
+        workflow_inventory(tmp_path, "main", path)
+    monkeypatch.setattr("scripts.release_artifacts.run", lambda *_args: "jobs: {}\n")
+    with pytest.raises(ValueError, match="No action references"):
+        workflow_inventory(tmp_path, "b" * 40, path)
+
+
+def test_ci_inventory_records_installed_packages_and_workflow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = "a" * 40
+    output = tmp_path / "inventory.json"
+
+    def run(command: list[str], _cwd: Path) -> str:
+        if command[:2] == ["git", "show"]:
+            return "  - uses: example/action@123\n"
+        if command[:2] == ["git", "rev-parse"]:
+            return "b" * 40
+        return "Python 3.11.0"
+
+    monkeypatch.setattr("scripts.release_artifacts.run", run)
+    ci_inventory(tmp_path, commit, output)
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["workflow"]["commit"] == commit
+    assert result["workflow"]["declared_actions"] == ["example/action@123"]
+    assert result["source_commit"] == "b" * 40
+    assert any(
+        package["name"].lower() == "pytest" for package in result["installed_python_packages"]
+    )
 
 
 @pytest.fixture
