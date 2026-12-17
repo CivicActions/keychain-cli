@@ -18,6 +18,10 @@ Nothing is written to disk.
 
 Requires macOS 13 or later and Python 3.11 or later.
 
+## Usability issue
+
+See issue [Investigate Touch ID and shared Keychain authentication #46](https://github.com/CivicActions/keychain-cli/issues/46)
+
 ## Install
 
 From PyPI:
