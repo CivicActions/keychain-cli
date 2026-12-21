@@ -49,7 +49,7 @@ jobs:
 
       # The pinned Argus composite invokes its PR-comment action through a mutable tag.
       - name: Run Gitleaks secret detection
-        uses: huntridge-labs/argus/.github/actions/scanner-gitleaks@3d522563b6a1b51818779e20e7ff3c2dd6c4fec7 # 1.16.0
+        uses: huntridge-labs/argus/.github/actions/scanner-gitleaks@e89593e8447b8504996b7e5c0ab27a423fe0a045 # 1.16.1
         continue-on-error: true
         with:
           enable_code_security: true
@@ -59,7 +59,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Bandit Python SAST scanner
-        uses: huntridge-labs/argus/.github/actions/scanner-bandit@3d522563b6a1b51818779e20e7ff3c2dd6c4fec7 # 1.16.0
+        uses: huntridge-labs/argus/.github/actions/scanner-bandit@e89593e8447b8504996b7e5c0ab27a423fe0a045 # 1.16.1
         continue-on-error: true
         with:
           enable_code_security: true
@@ -67,7 +67,7 @@ jobs:
           post_pr_comment: false
 
       - name: Run OpenGrep SAST scanner
-        uses: huntridge-labs/argus/.github/actions/scanner-opengrep@3d522563b6a1b51818779e20e7ff3c2dd6c4fec7 # 1.16.0
+        uses: huntridge-labs/argus/.github/actions/scanner-opengrep@e89593e8447b8504996b7e5c0ab27a423fe0a045 # 1.16.1
         continue-on-error: true
         with:
           enable_code_security: true
